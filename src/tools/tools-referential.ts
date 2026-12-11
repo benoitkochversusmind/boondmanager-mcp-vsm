@@ -148,6 +148,54 @@ function adminHint(err: unknown): Error {
 }
 
 /**
+ * Dictionary keys the PUT rejects when absent (422, code 1017 "Missing required
+ * attribute"), although the RAML marks them optional — observed in production
+ * for `itemInvoice.monthly` / `itemInvoice.schedule`. They are echoed back
+ * unchanged from the same language's GET.
+ */
+const DICT_ECHO_KEYS = ["itemInvoice"];
+
+function readSettingKey(resp: JsonApiResponse, key: string): unknown {
+  const direct = resolveDictionaryPath(resp, `setting.${key}`);
+  return direct !== undefined ? direct : resolveDictionaryPath(resp, `attributes.setting.${key}`);
+}
+
+/** Top-level `setting` keys named in "Missing required attribute (parameter: /data/setting/<key>/…)" errors. */
+export function missingSettingKeys(msg: string): string[] {
+  const keys = new Set<string>();
+  for (const m of msg.matchAll(/parameter: \/data\/setting\/([A-Za-z0-9_]+)/g)) keys.add(m[1]);
+  return [...keys];
+}
+
+/**
+ * PUT the full tool label list for one language. Server-required sibling keys
+ * are echoed unchanged from `resp` (the same language's GET); if the API still
+ * reports other missing keys, one retry echoes those too. Nothing is ever
+ * invented: a key absent from the GET is never sent.
+ */
+async function putDictionaryTools(resp: JsonApiResponse, language: DictionaryLanguage, tools: DictToolWrite[]) {
+  const setting: Record<string, unknown> = { tool: tools };
+  for (const key of DICT_ECHO_KEYS) {
+    const v = readSettingKey(resp, key);
+    if (v !== undefined) setting[key] = v;
+  }
+  const put = () => apiRequest("/application/dictionary", "PUT", { data: { setting } }, { language });
+  try {
+    await put();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/\b422\b/.test(msg)) throw err;
+    const echo = missingSettingKeys(msg)
+      .filter((k) => !(k in setting))
+      .map((k) => [k, readSettingKey(resp, k)] as const)
+      .filter(([, v]) => v !== undefined);
+    if (echo.length === 0) throw err;
+    for (const [k, v] of echo) setting[k] = v;
+    await put();
+  }
+}
+
+/**
  * Pre-write safety backup.
  *
  * Preferred: POST /application/backup-dictionary (documented in the RAML). Some
@@ -303,14 +351,7 @@ export async function addToolsToReferential(requested: ToolToAdd[], confirm: boo
         langReport.push(`${language} : déjà à jour`);
         continue;
       }
-      await apiRequest(
-        "/application/dictionary",
-        "PUT",
-        { data: { setting: { tool: [...current, ...additions] } } },
-        {
-          language,
-        }
-      );
+      await putDictionaryTools(resp, language, [...current, ...additions]);
       langReport.push(`${language} : ${additions.length} libellé(s) écrit(s)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

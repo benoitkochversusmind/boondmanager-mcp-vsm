@@ -24,6 +24,12 @@ const DICT = {
   ],
 };
 
+const ITEM_INVOICE = {
+  fr: { monthly: [{ id: "1", value: "Prestation [BILL_PERIOD_MONTH]" }], schedule: [{ id: "1", value: "[X]" }] },
+  en: { monthly: [{ id: "1", value: "Service [BILL_PERIOD_MONTH]" }], schedule: [{ id: "1", value: "[X]" }] },
+  es: { monthly: [{ id: "1", value: "Servicio [BILL_PERIOD_MONTH]" }], schedule: [{ id: "1", value: "[X]" }] },
+};
+
 const NEW = [
   { id: "datasnowflake", label: "Data : Snowflake" },
   { id: "dataalteryx", label: "Data : Alteryx" },
@@ -46,7 +52,9 @@ function mockApi(opts: MockOpts = {}) {
     if (path === "/application/settings" && method === "GET") return { data: { setting: { tool: settings } } } as never;
     if (path === "/application/dictionary" && method === "GET") {
       const lang = (query as { language: keyof typeof DICT }).language;
-      return { data: { setting: { tool: DICT[lang] } } } as never;
+      return {
+        data: { setting: { tool: DICT[lang], itemInvoice: ITEM_INVOICE[lang], civility: [{ id: "1", value: lang }] } },
+      } as never;
     }
     return { data: {} } as never; // PUT / POST
   });
@@ -220,6 +228,50 @@ describe("addToolsToReferential", () => {
     });
     await expect(addToolsToReferential(NEW, true)).rejects.toThrow(/instantané de secours impossible/);
     expect(writes(api).some((c) => c[1] === "PUT")).toBe(false);
+  });
+
+  it("echoes itemInvoice unchanged from the same language's GET (server-required on PUT)", async () => {
+    const api = mockApi();
+    mockRefreshedDictionary(NEW.map((t) => ({ id: t.id, value: t.label })));
+    await addToolsToReferential(NEW, true);
+    for (const lang of ["fr", "en", "es"] as const) {
+      const put = writes(api).find((c) => c[0] === "/application/dictionary" && c[3]?.language === lang)!;
+      const setting = (put[2] as { data: { setting: Record<string, unknown> } }).data.setting;
+      expect(setting.itemInvoice).toEqual(ITEM_INVOICE[lang]);
+      expect(Object.keys(setting).sort()).toEqual(["itemInvoice", "tool"]); // nothing else sent
+    }
+  });
+
+  it("on a 422 naming another missing setting key, retries once echoing it from the GET", async () => {
+    let frAttempts = 0;
+    const api = mockApi({
+      failOn: (p, m, q) => {
+        if (p === "/application/dictionary" && m === "PUT" && q?.language === "fr" && ++frAttempts === 1)
+          return new Error(
+            "BoondManager API 422 Unprocessable Entity: 1017 - Missing required attribute (parameter: /data/setting/civility)"
+          );
+        return undefined;
+      },
+    });
+    mockRefreshedDictionary(NEW.map((t) => ({ id: t.id, value: t.label })));
+    const text = await addToolsToReferential(NEW, true);
+    const frPuts = writes(api).filter((c) => c[0] === "/application/dictionary" && c[3]?.language === "fr");
+    expect(frPuts).toHaveLength(2);
+    expect((frPuts[1][2] as { data: { setting: Record<string, unknown> } }).data.setting.civility).toEqual([
+      { id: "1", value: "fr" },
+    ]);
+    expect(text).toContain("fr : 2 libellé(s) écrit(s)");
+  });
+
+  it("repairs an interrupted run: tools declared without labels → no settings PUT, labels only", async () => {
+    const api = mockApi({
+      settings: [...SETTINGS, { id: "datasnowflake", isEnabled: true }, { id: "dataalteryx", isEnabled: true }],
+    });
+    mockRefreshedDictionary(NEW.map((t) => ({ id: t.id, value: t.label })));
+    const text = await addToolsToReferential(NEW, true);
+    expect(writes(api).some((c) => c[0] === "/application/settings")).toBe(false);
+    expect(writes(api).filter((c) => c[0] === "/application/dictionary")).toHaveLength(3);
+    expect(text).toContain("libellé à poser (2)");
   });
 
   it("explains the admin requirement on a 403", async () => {

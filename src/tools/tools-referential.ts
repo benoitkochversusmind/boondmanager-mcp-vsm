@@ -1,5 +1,6 @@
 import { apiRequest } from "../services/boond-client.js";
 import { getDictionary, resolveDictionaryPath, type DictionaryLanguage } from "../services/dictionary.js";
+import { generateCorrelationId, logger } from "../services/logger.js";
 import { asArray, norm } from "./tool-levels.js";
 import type { JsonApiResponse } from "../types.js";
 
@@ -16,8 +17,9 @@ import type { JsonApiResponse } from "../types.js";
 //
 // Whether these PUTs merge or replace the array is NOT documented. We therefore
 // always send the FULL current list plus the additions — correct under both
-// semantics, and never touches an existing entry. A translation backup is taken
-// first (POST /application/backup-dictionary); the write is aborted if it fails.
+// semantics, and never touches an existing entry. A backup is taken first
+// (POST /application/backup-dictionary, or our own logged snapshot when that
+// route answers 404/405 — see takeBackup); the write is aborted if it fails.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface ToolToAdd {
@@ -26,6 +28,8 @@ export interface ToolToAdd {
 }
 
 const LANGUAGES: DictionaryLanguage[] = ["fr", "en", "es"];
+/** Entries per snapshot log line (keeps each line well under ~16 KB). */
+const SNAPSHOT_CHUNK = 80;
 
 type SettingsToolWrite = { id: string; isEnabled?: boolean };
 type DictToolWrite = { id: string; value: string };
@@ -144,6 +148,75 @@ function adminHint(err: unknown): Error {
 }
 
 /**
+ * Pre-write safety backup.
+ *
+ * Preferred: POST /application/backup-dictionary (documented in the RAML). Some
+ * tenants answer 404/405 on it (observed in production: 405) — the route is
+ * simply not exposed. In that case we take our own snapshot instead: the full
+ * `setting.tool` list + the fr/en/es labels, written to the structured log
+ * (Log Analytics) under a snapshot id, so the pre-write state is recoverable.
+ * Any other failure (403, 5xx, network) aborts the write.
+ */
+async function takeBackup(settingsTools: unknown[], frTools: unknown[]): Promise<string> {
+  try {
+    await apiRequest("/application/backup-dictionary", "POST");
+    return "backup-dictionary BoondManager effectuée.";
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/\b(404|405)\b/.test(msg)) {
+      const e = adminHint(err);
+      throw new Error(`Sauvegarde des libellés impossible — aucune écriture effectuée.\n${e.message}`, { cause: err });
+    }
+  }
+
+  // Fallback: own snapshot. en/es must be readable, or we abort (no blind write).
+  let enTools: unknown[];
+  let esTools: unknown[];
+  try {
+    const [en, es] = await Promise.all(
+      (["en", "es"] as const).map((language) => apiRequest("/application/dictionary", "GET", undefined, { language }))
+    );
+    enTools = readToolArray(en);
+    esTools = readToolArray(es);
+  } catch (err) {
+    const e = adminHint(err);
+    throw new Error(
+      `backup-dictionary indisponible et instantané de secours impossible — aucune écriture effectuée.\n${e.message}`,
+      { cause: err }
+    );
+  }
+  const snapshotId = `tools-snapshot-${new Date().toISOString()}-${generateCorrelationId()}`;
+  // Chunked: container log collectors split lines around 16 KB, which would
+  // break one big JSON record. Reassemble by (snapshotId, list, part).
+  const lists: Record<string, unknown[]> = {
+    settings: settingsTools,
+    "dictionary.fr": frTools,
+    "dictionary.en": enTools,
+    "dictionary.es": esTools,
+  };
+  for (const [list, items] of Object.entries(lists)) {
+    const parts = Math.max(1, Math.ceil(items.length / SNAPSHOT_CHUNK));
+    for (let part = 0; part < parts; part++) {
+      logger.info(
+        {
+          snapshotId,
+          list,
+          part: part + 1,
+          parts,
+          total: items.length,
+          items: items.slice(part * SNAPSHOT_CHUNK, (part + 1) * SNAPSHOT_CHUNK),
+        },
+        "setting.tool pre-write snapshot (backup-dictionary unavailable)"
+      );
+    }
+  }
+  return (
+    `backup-dictionary indisponible sur ce tenant (404/405) → instantané complet journalisé ` +
+    `(${settingsTools.length} outils, libellés fr/en/es), id \`${snapshotId}\`.`
+  );
+}
+
+/**
  * Preview (confirm !== true) or apply the addition of tools to `setting.tool`.
  * Returns the human-readable report; throws on conflicts or write failures.
  */
@@ -189,7 +262,8 @@ export async function addToolsToReferential(requested: ToolToAdd[], confirm: boo
       `🔍 APERÇU — aucune écriture effectuée. ${header}`,
       ...describePlan(plan),
       "",
-      "Méthode : sauvegarde des libellés (backup-dictionary), puis renvoi de la liste COMPLÈTE + ajouts " +
+      "Méthode : sauvegarde (backup-dictionary, ou à défaut instantané complet outils + libellés fr/en/es " +
+        "journalisé), puis renvoi de la liste COMPLÈTE + ajouts " +
         "(PUT /application/settings, puis PUT /application/dictionary en fr/en/es), puis relecture. " +
         "Aucun outil existant n'est modifié ni supprimé.",
       "",
@@ -197,13 +271,8 @@ export async function addToolsToReferential(requested: ToolToAdd[], confirm: boo
     ].join("\n");
   }
 
-  // 2. Safety backup of the translations — abort if it fails.
-  try {
-    await apiRequest("/application/backup-dictionary", "POST");
-  } catch (err) {
-    const e = adminHint(err);
-    throw new Error(`Sauvegarde des libellés impossible — aucune écriture effectuée.\n${e.message}`, { cause: err });
-  }
+  // 2. Safety backup — abort if it fails.
+  const backupNote = await takeBackup(settingsTools, frTools);
 
   // 3. Declare the new tools: FULL current list + additions (labelOnly are already declared).
   if (plan.toAdd.length > 0) {
@@ -270,7 +339,8 @@ export async function addToolsToReferential(requested: ToolToAdd[], confirm: boo
   );
 
   return [
-    `✅ Référentiel des outils mis à jour (sauvegarde des libellés effectuée avant écriture).`,
+    `✅ Référentiel des outils mis à jour.`,
+    `Sauvegarde avant écriture : ${backupNote}`,
     ...describePlan(plan),
     "",
     `Libellés : ${langReport.join(" · ")}`,

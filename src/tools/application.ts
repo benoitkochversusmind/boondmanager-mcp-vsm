@@ -14,7 +14,7 @@ Paramètres :
 - \`tools\` : [{ \`id\`, \`label\` }] — id technique (minuscules/chiffres, 3–50 car., ex. "datasnowflake"), libellé affiché (ex. "Data : Snowflake"). Respecter la convention de catégorie existante (ex. ids "data…" ↔ libellés « Data : … »).
 - \`confirm\` : absent/false = **aperçu sans écriture** ; true = écriture. Toujours présenter l'aperçu à l'utilisateur et n'écrire qu'après son accord explicite.
 
-Méthode sûre : sauvegarde des libellés (POST /application/backup-dictionary, écriture annulée si elle échoue), lecture de la liste complète, renvoi de la **liste complète** + ajouts (PUT /application/settings, puis PUT /application/dictionary en fr/en/es), rafraîchissement du cache et relecture. Aucun outil existant n'est modifié ni supprimé. Idempotent : un outil déjà présent avec le même libellé est ignoré ; un id existant avec un autre libellé, ou un libellé déjà utilisé par un autre outil, bloque toute écriture.
+Méthode sûre : sauvegarde (POST /application/backup-dictionary ; si la route n'est pas exposée — 404/405 — instantané complet outils + libellés fr/en/es journalisé ; écriture annulée si la sauvegarde échoue), lecture de la liste complète, renvoi de la **liste complète** + ajouts (PUT /application/settings, puis PUT /application/dictionary en fr/en/es), rafraîchissement du cache et relecture. Aucun outil existant n'est modifié ni supprimé. Idempotent : un outil déjà présent avec le même libellé est ignoré ; un id existant avec un autre libellé, ou un libellé déjà utilisé par un autre outil, bloque toute écriture.
 
 Returns : aperçu (plan) ou compte rendu (outils ajoutés, langues écrites, vérification).`;
 

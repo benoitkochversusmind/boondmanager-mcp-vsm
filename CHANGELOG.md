@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.30.1] - 2026-12-11
+
+### Corrigé
+
+- **`boond_application_tools_add` — sauvegarde de secours** : `POST /application/backup-dictionary`, bien que documenté dans la RAML, répond **405** sur notre tenant (route non exposée), ce qui bloquait toute écriture. Sur 404/405, l'outil prend désormais son propre **instantané complet** avant écriture (liste `setting.tool` + libellés fr/en/es), journalisé en lignes découpées (`snapshotId`, `list`, `part`) dans Log Analytics ; l'id de l'instantané figure dans le compte rendu. Toute autre erreur de sauvegarde (403, 5xx, réseau), ou un échec de lecture en/es pendant l'instantané, annule toujours l'écriture.
+
 ## [1.30.0] - 2026-12-11
 
 ### Ajouté

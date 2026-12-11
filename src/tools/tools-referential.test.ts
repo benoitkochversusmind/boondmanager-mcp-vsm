@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as boondClient from "../services/boond-client.js";
 import * as dictionary from "../services/dictionary.js";
+import { logger } from "../services/logger.js";
 import { addToolsToReferential, buildToolsAddPlan } from "./tools-referential.js";
 import { ApplicationToolsAddSchema } from "../schemas/index.js";
 
@@ -176,6 +177,48 @@ describe("addToolsToReferential", () => {
       failOn: (p, m) => (p === "/application/backup-dictionary" && m === "POST" ? new Error("500 boom") : undefined),
     });
     await expect(addToolsToReferential(NEW, true)).rejects.toThrow(/Sauvegarde des libellés impossible/);
+    expect(writes(api).some((c) => c[1] === "PUT")).toBe(false);
+  });
+
+  it("backup-dictionary 405 (route not exposed): logs a chunked full snapshot, then writes", async () => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined as never);
+    const api = mockApi({
+      failOn: (p, m) =>
+        p === "/application/backup-dictionary" && m === "POST"
+          ? new Error("BoondManager API 405 Method Not Allowed: 405: HTTP 405")
+          : undefined,
+    });
+    mockRefreshedDictionary(NEW.map((t) => ({ id: t.id, value: t.label })));
+    const text = await addToolsToReferential(NEW, true);
+
+    // Snapshot reads en + es before any PUT
+    const firstPut = calls(api).findIndex((c) => c[1] === "PUT");
+    const enRead = calls(api).findIndex((c) => c[1] === "GET" && c[3]?.language === "en");
+    expect(enRead).toBeGreaterThanOrEqual(0);
+    expect(enRead).toBeLessThan(firstPut);
+
+    const snaps = info.mock.calls.filter((c) => String(c[1]).includes("pre-write snapshot"));
+    const lists = snaps.map((c) => (c[0] as { list: string }).list);
+    expect(lists).toEqual(["settings", "dictionary.fr", "dictionary.en", "dictionary.es"]);
+    const settingsSnap = snaps[0][0] as { items: unknown[]; snapshotId: string };
+    expect(settingsSnap.items).toEqual(SETTINGS);
+    expect(settingsSnap.snapshotId).toMatch(/^tools-snapshot-/);
+
+    expect(writes(api).filter((c) => c[1] === "PUT")).toHaveLength(4);
+    expect(text).toContain("instantané complet journalisé");
+    expect(text).toContain(settingsSnap.snapshotId);
+  });
+
+  it("backup-dictionary 404 also falls back; a failed en/es read during fallback aborts with no write", async () => {
+    vi.spyOn(logger, "info").mockImplementation(() => undefined as never);
+    const api = mockApi({
+      failOn: (p, m, q) => {
+        if (p === "/application/backup-dictionary" && m === "POST") return new Error("BoondManager API 404 Not Found");
+        if (p === "/application/dictionary" && m === "GET" && q?.language === "es") return new Error("500 boom");
+        return undefined;
+      },
+    });
+    await expect(addToolsToReferential(NEW, true)).rejects.toThrow(/instantané de secours impossible/);
     expect(writes(api).some((c) => c[1] === "PUT")).toBe(false);
   });
 

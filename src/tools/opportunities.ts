@@ -5,18 +5,38 @@ import {
   OpportunitySearchSchema,
   OpportunityPositioningsSchema,
   IdSchema,
+  IdTabSchema,
+  type IdTabInput,
 } from "../schemas/index.js";
 import {
   registerSearchTool,
-  registerGetToolMerged,
   registerCreateTool,
-  registerUpdateTool,
   registerDeleteTool,
   buildJsonApiBody,
   buildTabHandler,
 } from "./crud-factory.js";
+import {
+  apiRequest,
+  formatDetailResponse,
+  fetchEntityWithInformation,
+  fetchTabResponse,
+  formatTabAuto,
+} from "../services/boond-client.js";
+import { getDictionary, resolveDictionaryPath } from "../services/dictionary.js";
+import {
+  buildResolver,
+  buildToolLabelMap,
+  renderToolList,
+  parseToolEntries,
+  mergeKeyed,
+  normExistingTool,
+  asArray,
+  type DictEntry,
+  type Resolver,
+} from "./tool-levels.js";
 import { resolveOrgRelationships, orgAssignmentError } from "./org-assignment.js";
 import { buildOpportunityPositioningsHandler } from "./positionings.js";
+import type { JsonApiResponse, JsonApiResource } from "../types.js";
 
 const OPTS = {
   entityName: "opportunité",
@@ -119,12 +139,148 @@ Pagination : \`page\`, \`pageSize\` (max 500). Tri : \`sort: "creationDate"|"tit
 
 Returns : liste paginée des opportunités. Utiliser \`boond_opportunities_get\` ou les outils d'onglets pour le détail.`;
 
+const OPPORTUNITY_GET_DESCRIPTION = `Récupère les informations détaillées d'une opportunité (besoin) par son ID.
+
+Sans \`tab\`, la sortie agrège automatiquement l'endpoint principal ET l'onglet \`information\` (parallèle, fusion des \`attributes\` et union de \`included[]\`), et ajoute en clair la liste des **outils attendus** avec leur libellé (résolu via \`setting.tool\`) et leur niveau. Si \`tab\` est fourni (ex: 'positionings', 'actions'), seul cet onglet est renvoyé.
+
+Args:
+  - id (string): Identifiant unique de l'opportunité
+  - tab (string, optional): Onglet spécifique à récupérer (sinon merge avec /information)
+
+Returns: Données JSON complètes de l'opportunité (+ outils libellés).`;
+
+const OPPORTUNITY_UPDATE_DESCRIPTION = `Met à jour une opportunité (besoin). Seuls les champs fournis sont modifiés : \`title\`, \`state\`, \`startDate\`, \`endDate\`, \`description\`, \`mainManager\`/\`agency\`/\`pole\` (ID ou libellé) et les **outils attendus** (\`tools\`).
+
+Outils (\`tools\`, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`) : résolution libellé→id via \`setting.tool\` (insensible casse/accents). Tout libellé non résolu ou niveau hors 0–5 est une **erreur bloquante** (aucune écriture partielle). \`toolsMode\` : \`merge\` (défaut, union avec l'existant, le niveau fourni écrase) ou \`replace\` (remplace toute la liste). Stratégie read-modify-write via \`/opportunities/{id}/information\`. Le retour reliste les outils écrits avec id, libellé et niveau.
+
+Returns: Confirmation + données mises à jour (outils libellés).`;
+
+const UPDATE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+/** Load the setting.tool dictionary once: a label→id resolver + an id→label map. */
+async function loadToolDictionary(): Promise<{ resolver: Resolver; labelMap: Map<string, string> }> {
+  const dict = await getDictionary();
+  const entries = asArray(resolveDictionaryPath(dict.payload, "setting.tool")) as DictEntry[];
+  return { resolver: buildResolver(entries), labelMap: buildToolLabelMap(entries) };
+}
+
+/** Pull the `tools` array from a GET/PUT /information response. */
+function toolsOf(response: JsonApiResponse): unknown[] {
+  const entity = (Array.isArray(response.data) ? response.data[0] : response.data) as JsonApiResource | undefined;
+  return asArray((entity?.attributes as Record<string, unknown> | undefined)?.["tools"]);
+}
+
+function toolRejectionError(rejected: string[]): Error {
+  return new Error(
+    "Entrée(s) outil non résolue(s) ou invalide(s) — aucune écriture effectuée. Vérifiez l'orthographe " +
+      "(ou l'id) via `boond_application_dictionary` (setting.tool). Un outil absent du dictionnaire " +
+      "(ex: Snowflake, Alteryx) doit d'abord être ajouté côté administration BoondManager.\n  - " +
+      rejected.join("\n  - ")
+  );
+}
+
+/** Custom besoin update: base attrs + org relationships + tools read-modify-write, with a labeled return. */
+function registerOpportunityUpdateTool(server: McpServer): void {
+  server.registerTool(
+    "boond_opportunities_update",
+    {
+      title: "Modifier une opportunité (besoin)",
+      description: OPPORTUNITY_UPDATE_DESCRIPTION,
+      inputSchema: OpportunityUpdateSchema,
+      annotations: UPDATE_ANNOTATIONS,
+    },
+    async (params) => {
+      try {
+        const { id, mainManager, agency, pole, tools, toolsMode, ...attrs } = params as Record<string, unknown>;
+        const oppId = id as string;
+
+        const { relationships, rejected } = await resolveOrgRelationships({
+          mainManager: mainManager as string | undefined,
+          agency: agency as string | undefined,
+          pole: pole as string | undefined,
+        });
+        if (rejected.length > 0) throw orgAssignmentError(rejected);
+
+        // tools: resolve labels, read current besoin tools, merge/replace (read-modify-write).
+        let labelMap: Map<string, string> | undefined;
+        if (tools !== undefined) {
+          const dict = await loadToolDictionary();
+          labelMap = dict.labelMap;
+          const toolRejected: string[] = [];
+          const toolEntries = parseToolEntries(tools as string[], dict.resolver, toolRejected);
+          if (toolRejected.length > 0) throw toolRejectionError(toolRejected);
+          const mode = (toolsMode as "merge" | "replace" | undefined) ?? "merge";
+          const current = await apiRequest(`/opportunities/${oppId}/information`, "GET");
+          attrs.tools = mergeKeyed(toolsOf(current), toolEntries, "tool", normExistingTool, mode);
+        }
+
+        const body = buildJsonApiBody("opportunity", attrs, oppId, relationships);
+        const path = `/opportunities/${oppId}/information`;
+        let response: JsonApiResponse;
+        try {
+          response = await apiRequest(path, "PUT", body);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/\b40[45]\b/.test(msg)) response = await apiRequest(path, "POST", body);
+          else throw err;
+        }
+
+        const lines = [`✅ opportunité (besoin) #${oppId} mise à jour.`];
+        if (tools !== undefined && labelMap) {
+          // Re-read to list the authoritative tools written, with labels + levels.
+          const after = await apiRequest(`/opportunities/${oppId}/information`, "GET");
+          const writtenTools = toolsOf(after);
+          const rendered = renderToolList(writtenTools, labelMap);
+          lines.push(`   Outils du besoin (${writtenTools.length}) :`, rendered || "   (aucun)");
+        }
+        lines.push("", formatDetailResponse(response));
+        return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { isError: true, content: [{ type: "text" as const, text: message }] };
+      }
+    }
+  );
+}
+
+/** Custom besoin get: merged by default (+ labeled tools block), single-tab passthrough otherwise. */
+function registerOpportunityGetTool(server: McpServer): void {
+  server.registerTool(
+    "boond_opportunities_get",
+    {
+      title: "Détails d'une opportunité (besoin)",
+      description: OPPORTUNITY_GET_DESCRIPTION,
+      inputSchema: IdTabSchema,
+      annotations: TAB_TOOL_ANNOTATIONS,
+    },
+    async (params: IdTabInput) => {
+      if (params.tab) {
+        const response = await fetchTabResponse(`/opportunities/${params.id}/${params.tab}`);
+        return { content: [{ type: "text" as const, text: formatTabAuto(response, OPTS.entityName) }] };
+      }
+      const response = await fetchEntityWithInformation(`/opportunities/${params.id}`);
+      let text = formatDetailResponse(response);
+      const tools = toolsOf(response);
+      if (tools.length > 0) {
+        const { labelMap } = await loadToolDictionary();
+        text += `\n\nOutils attendus (${tools.length}) :\n${renderToolList(tools, labelMap)}`;
+      }
+      return { content: [{ type: "text" as const, text }] };
+    }
+  );
+}
+
 export function registerOpportunityTools(server: McpServer): void {
   registerSearchTool(server, OPTS, {
     schema: OpportunitySearchSchema,
     description: OPPORTUNITY_SEARCH_DESCRIPTION,
   });
-  registerGetToolMerged(server, OPTS);
+  registerOpportunityGetTool(server);
 
   registerCreateTool(server, OPTS, OpportunityCreateSchema, (params) => {
     const { companyId, contactId, ...attrs } = params;
@@ -147,22 +303,7 @@ export function registerOpportunityTools(server: McpServer): void {
     return body;
   });
 
-  registerUpdateTool(
-    server,
-    OPTS,
-    OpportunityUpdateSchema,
-    async (params) => {
-      const { id, mainManager, agency, pole, ...attrs } = params;
-      const { relationships, rejected } = await resolveOrgRelationships({
-        mainManager: mainManager as string | undefined,
-        agency: agency as string | undefined,
-        pole: pole as string | undefined,
-      });
-      if (rejected.length > 0) throw orgAssignmentError(rejected);
-      return buildJsonApiBody("opportunity", attrs, id as string, relationships);
-    },
-    { subResource: "information" }
-  );
+  registerOpportunityUpdateTool(server);
 
   registerDeleteTool(server, OPTS);
 

@@ -198,13 +198,13 @@ Hint legend: `read` (readOnlyHint), `write` (creates/updates), `delete` (destruc
 | `boond_opportunities_actions` | Actions liées à une opportunité | read · idempotent |
 | `boond_opportunities_create` | Créer un(e) opportunité | write |
 | `boond_opportunities_delete` | Supprimer un(e) opportunité | delete |
-| `boond_opportunities_get` | Détails d'un(e) opportunité | read · idempotent |
+| `boond_opportunities_get` | Détails d'une opportunité (besoin) | read · idempotent |
 | `boond_opportunities_information` | Informations générales d'une opportunité | read · idempotent |
 | `boond_opportunities_positionings` | Positionnements d'une opportunité | read · idempotent |
 | `boond_opportunities_projects` | Projets liés à une opportunité | read · idempotent |
 | `boond_opportunities_search` | Rechercher des opportunités | read · idempotent · open-world |
 | `boond_opportunities_simulation` | Simulation financière d'une opportunité | read · idempotent |
-| `boond_opportunities_update` | Modifier un(e) opportunité | write · idempotent |
+| `boond_opportunities_update` | Modifier une opportunité (besoin) | write · idempotent |
 
 ### orders (5)
 

@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.29.0] - 2026-12-11
+
+### Ajouté
+
+- **Outils attendus d'un besoin** — `boond_opportunities_update` accepte désormais `tools` (format `"<outil>"` ou `"<outil>|<niveau>"`) et `toolsMode` (`merge` par défaut / `replace`), sur le modèle exact de `boond_candidates_technical_data_update`. Résolution libellé→id via `setting.tool` (insensible casse/accents) ; tout libellé non résolu ou niveau hors 0–5 est une **erreur bloquante**, sans écriture partielle. En `merge`, lecture des outils actuels puis fusion (read-modify-write via `PUT /opportunities/{id}/information`, format `[{ tool, level }]` vérifié en live). Le retour relit le besoin et liste les outils écrits avec **id, libellé et niveau**.
+- **Lecture des outils d'un besoin** — `boond_opportunities_get` ajoute un bloc « Outils attendus » avec le libellé de chaque outil et son niveau Versusmind.
+- **Référentiel de niveaux Versusmind partagé** — nouveau module `src/tools/tool-levels.ts` : `LEVEL_SCALE` (Boond 0–5 ↔ légende des dossiers de compétences Showcase ↔ Showcase 0–100), conversions `showcaseToBoondLevel` (arrondi **au plus proche**, borné : 70 → 4) / `boondToShowcaseLevel` (× 20). La légende complète est affichée sur le paramètre `tools` des outils candidat, ressource et besoin ; sur un besoin, le niveau = **niveau minimal attendu** ; pour candidats/ressources, consigne « ne pas dépasser 2 pour un outil seulement cité en texte libre, sans mission qui l'atteste ». Le workflow `cartographie_competences` réutilise la même constante.
+
+### Modifié
+
+- Helpers d'écriture d'outils (résolveur, fusion, parsing `outil|niveau`) factorisés dans `tool-levels.ts` et partagés par le dossier technique et les besoins — comportement inchangé. Suite à 745 tests.
+
+### Limite connue
+
+- Les outils absents du référentiel `setting.tool` de BoondManager (ex. Snowflake, Alteryx) ne peuvent pas être écrits tant qu'ils n'y sont pas ajoutés (côté administration Boond) : l'outil bloque avec un message explicite.
+
 ## [1.28.1] - 2026-11-20
 
 ### Corrigé

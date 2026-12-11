@@ -1844,6 +1844,40 @@ export const DictionaryGetSchema = z
   })
   .strict();
 
+/** Admin: add new entries to the BoondManager tools referential (setting.tool). */
+export const ApplicationToolsAddSchema = z
+  .object({
+    tools: z
+      .array(
+        z
+          .object({
+            id: z
+              .string()
+              .regex(
+                /^[a-z0-9]{3,50}$/,
+                "id = 3 à 50 caractères, minuscules et chiffres uniquement (ex: 'datasnowflake')"
+              )
+              .describe("Identifiant technique du nouvel outil (minuscules/chiffres, ex: 'datasnowflake')"),
+            label: z
+              .string()
+              .trim()
+              .min(1)
+              .max(100)
+              .describe("Libellé affiché (ex: 'Data : Snowflake'), écrit en fr/en/es"),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(20)
+      .describe("Outils à ajouter au référentiel setting.tool"),
+    confirm: z
+      .boolean()
+      .optional()
+      .describe("Absent/false = aperçu sans aucune écriture ; true = écriture effective (après aperçu validé)"),
+  })
+  .strict();
+export type ApplicationToolsAddInput = z.infer<typeof ApplicationToolsAddSchema>;
+
 export type SearchInput = z.infer<typeof SearchSchema>;
 export type ResourceSearchInput = z.infer<typeof ResourceSearchSchema>;
 export type CandidateSearchInput = z.infer<typeof CandidateSearchSchema>;

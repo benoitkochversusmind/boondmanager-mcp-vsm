@@ -19,9 +19,9 @@ describe("registerApplicationTools", () => {
     dictionaryService.resetDictionaryCacheForTests();
   });
 
-  it("should register 2 application tools", () => {
+  it("should register 3 application tools", () => {
     registerApplicationTools(server);
-    expect(server.registerTool).toHaveBeenCalledTimes(2);
+    expect(server.registerTool).toHaveBeenCalledTimes(3);
   });
 
   it("should register dictionary tool", () => {
@@ -36,12 +36,17 @@ describe("registerApplicationTools", () => {
     expect(names).toContain("boond_application_current_user");
   });
 
-  it("should register all tools as readOnly", () => {
+  it("should register the read tools as readOnly, and the admin tools_add as a non-destructive idempotent write", () => {
     registerApplicationTools(server);
     for (const call of vi.mocked(server.registerTool).mock.calls) {
-      const [, metadata] = call;
-      expect(metadata.annotations?.readOnlyHint).toBe(true);
+      const [name, metadata] = call;
       expect(metadata.annotations?.destructiveHint).toBe(false);
+      if (name === "boond_application_tools_add") {
+        expect(metadata.annotations?.readOnlyHint).toBe(false);
+        expect(metadata.annotations?.idempotentHint).toBe(true);
+      } else {
+        expect(metadata.annotations?.readOnlyHint).toBe(true);
+      }
     }
   });
 

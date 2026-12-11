@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.30.2] - 2026-12-11
+
+### Corrigé
+
+- **`boond_application_tools_add` — écriture des libellés** : `PUT /application/dictionary` refusait le corps `{ setting: { tool } }` en **422** (`1017 - Missing required attribute` sur `/data/setting/itemInvoice/monthly` et `/schedule`), alors que la RAML les marque optionnels. Le bloc `itemInvoice` est désormais renvoyé **inchangé**, recopié de la lecture de la même langue. Si l'API signale d'autres clés manquantes, une seule nouvelle tentative les recopie aussi depuis la lecture ; une clé absente de la lecture n'est jamais inventée. La relance après une exécution interrompue (outils déclarés sans libellé) ne pose que les libellés.
+
 ## [1.30.1] - 2026-12-11
 
 ### Corrigé

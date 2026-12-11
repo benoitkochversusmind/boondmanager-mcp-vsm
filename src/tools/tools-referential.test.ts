@@ -39,11 +39,13 @@ type Call = [string, string, unknown?, Record<string, unknown>?];
 
 interface MockOpts {
   settings?: unknown[];
+  dict?: Record<"fr" | "en" | "es", unknown[]>;
   failOn?: (path: string, method: string, query?: Record<string, unknown>) => Error | undefined;
 }
 
 function mockApi(opts: MockOpts = {}) {
   const settings = opts.settings ?? SETTINGS;
+  const dict = opts.dict ?? DICT;
   const api = vi.spyOn(boondClient, "apiRequest");
   api.mockReset();
   api.mockImplementation(async (path, method = "GET", _body, query) => {
@@ -53,7 +55,7 @@ function mockApi(opts: MockOpts = {}) {
     if (path === "/application/dictionary" && method === "GET") {
       const lang = (query as { language: keyof typeof DICT }).language;
       return {
-        data: { setting: { tool: DICT[lang], itemInvoice: ITEM_INVOICE[lang], civility: [{ id: "1", value: lang }] } },
+        data: { setting: { tool: dict[lang], itemInvoice: ITEM_INVOICE[lang], civility: [{ id: "1", value: lang }] } },
       } as never;
     }
     return { data: {} } as never; // PUT / POST
@@ -272,6 +274,33 @@ describe("addToolsToReferential", () => {
     expect(writes(api).some((c) => c[0] === "/application/settings")).toBe(false);
     expect(writes(api).filter((c) => c[0] === "/application/dictionary")).toHaveLength(3);
     expect(text).toContain("libellé à poser (2)");
+  });
+
+  it("treats BoondManager's __notTranslated__ placeholder as 'no label': replaced in place, others kept", async () => {
+    const PH = "__notTranslated__";
+    const withPh = (base: { id: string; value: string }[]) => [
+      ...base,
+      { id: "othertool", value: PH }, // unrelated placeholder: must be sent back untouched
+      { id: "datasnowflake", value: PH },
+      { id: "dataalteryx", value: PH },
+    ];
+    const api = mockApi({
+      settings: [...SETTINGS, { id: "datasnowflake", isEnabled: true }, { id: "dataalteryx", isEnabled: true }],
+      dict: { fr: withPh(DICT.fr), en: withPh(DICT.en), es: withPh(DICT.es) },
+    });
+    mockRefreshedDictionary(NEW.map((t) => ({ id: t.id, value: t.label })));
+    const text = await addToolsToReferential(NEW, true);
+
+    expect(writes(api).some((c) => c[0] === "/application/settings")).toBe(false);
+    const frPut = writes(api).find((c) => c[0] === "/application/dictionary" && c[3]?.language === "fr")!;
+    expect((frPut[2] as { data: { setting: { tool: unknown[] } } }).data.setting.tool).toEqual([
+      ...DICT.fr,
+      { id: "othertool", value: PH },
+      { id: "datasnowflake", value: "Data : Snowflake" },
+      { id: "dataalteryx", value: "Data : Alteryx" },
+    ]);
+    expect(text).toContain("libellé à poser (2)");
+    expect(text).toContain("fr : 2 libellé(s) écrit(s)");
   });
 
   it("explains the admin requirement on a 403", async () => {

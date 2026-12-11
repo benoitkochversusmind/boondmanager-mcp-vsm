@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.30.3] - 2026-12-11
+
+### Corrigé
+
+- **`boond_application_tools_add` — libellé provisoire `__notTranslated__`** : quand un outil est déclaré dans les paramètres sans traduction, BoondManager lui crée automatiquement ce libellé provisoire. L'outil le prenait pour un vrai libellé (« existe déjà avec un autre libellé », conflit bloquant). Il est désormais traité comme « pas encore de libellé » : remplacé sur place pour les outils demandés, tandis que les autres entrées, y compris d'autres libellés provisoires, sont renvoyées telles quelles.
+
 ## [1.30.2] - 2026-12-11
 
 ### Corrigé

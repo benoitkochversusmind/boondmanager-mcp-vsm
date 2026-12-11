@@ -52,6 +52,15 @@ function toSettingsWrite(el: unknown): SettingsToolWrite | null {
   return out;
 }
 
+/**
+ * BoondManager auto-creates this label when a tool is declared in settings
+ * without a translation (observed in production). It means "no label yet".
+ */
+const NOT_TRANSLATED = "__notTranslated__";
+export function isPlaceholderLabel(value: string): boolean {
+  return value.trim() === "" || value.trim() === NOT_TRANSLATED;
+}
+
 /** Existing dictionary entry → writable `{ id, value }` (entries without a label are dropped). */
 function toDictWrite(el: unknown): DictToolWrite | null {
   if (!el || typeof el !== "object") return null;
@@ -84,7 +93,7 @@ export function buildToolsAddPlan(requested: ToolToAdd[], settingsTools: unknown
   const labelOwner = new Map<string, string>();
   for (const el of frTools) {
     const d = toDictWrite(el);
-    if (!d) continue;
+    if (!d || isPlaceholderLabel(d.value)) continue;
     frLabel.set(d.id, d.value);
     if (!labelOwner.has(norm(d.value))) labelOwner.set(norm(d.value), d.id);
   }
@@ -345,14 +354,20 @@ export async function addToolsToReferential(requested: ToolToAdd[], confirm: boo
       const current = readToolArray(resp)
         .map(toDictWrite)
         .filter((x): x is DictToolWrite => !!x);
-      const have = new Set(current.map((d) => d.id));
-      const additions = work.filter((t) => !have.has(t.id)).map((t) => ({ id: t.id, value: t.label }));
-      if (additions.length === 0) {
+      const have = new Set(current.filter((d) => !isPlaceholderLabel(d.value)).map((d) => d.id));
+      const additions = new Map(work.filter((t) => !have.has(t.id)).map((t) => [t.id, t.label]));
+      if (additions.size === 0) {
         langReport.push(`${language} : déjà à jour`);
         continue;
       }
-      await putDictionaryTools(resp, language, [...current, ...additions]);
-      langReport.push(`${language} : ${additions.length} libellé(s) écrit(s)`);
+      // Replace a placeholder in place for our ids; keep every other entry (placeholders included) as-is.
+      const next = current.map((d) =>
+        additions.has(d.id) && isPlaceholderLabel(d.value) ? { id: d.id, value: additions.get(d.id)! } : d
+      );
+      const present = new Set(next.map((d) => d.id));
+      for (const [id, value] of additions) if (!present.has(id)) next.push({ id, value });
+      await putDictionaryTools(resp, language, next);
+      langReport.push(`${language} : ${additions.size} libellé(s) écrit(s)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (language === "fr") {

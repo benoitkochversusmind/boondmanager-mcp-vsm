@@ -4,6 +4,19 @@ import type { CandidateTechnicalDataUpdateInput, ResourceTechnicalDataUpdateInpu
 import { apiRequest, formatDetailResponse } from "../services/boond-client.js";
 import { buildJsonApiBody } from "./crud-factory.js";
 import { getDictionary, resolveDictionaryPath } from "../services/dictionary.js";
+import {
+  buildResolver,
+  asArray,
+  existingId,
+  splitLevel,
+  mergeKeyed,
+  normExistingTool,
+  parseToolEntries,
+  LEVEL_LEGEND_FR,
+  LEVEL_NOTE_FREETEXT_CAP,
+  type DictEntry,
+  type Resolver,
+} from "./tool-levels.js";
 import type { JsonApiResponse, JsonApiResource } from "../types.js";
 
 // ---- Candidate technical-data (Dossier Technique) write tool ----------------
@@ -30,44 +43,6 @@ import type { JsonApiResponse, JsonApiResource } from "../types.js";
 
 const S_CODE_RE = /\[S\d+\]/;
 
-/** Accent + case insensitive normalization for forgiving label matching. */
-function norm(s: string): string {
-  return s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
-
-interface DictEntry {
-  id: string | number;
-  value?: string;
-  isEnabled?: boolean;
-  option?: unknown[];
-}
-
-/** A label→id resolver built from a dictionary node. Matches id exact OR value (normalized). */
-interface Resolver {
-  resolve(label: string): string | number | undefined;
-}
-
-function buildResolver(entries: DictEntry[]): Resolver {
-  const byNormValue = new Map<string, string | number>();
-  const byNormId = new Map<string, string | number>();
-  for (const e of entries) {
-    if (!e || e.isEnabled === false) continue;
-    if (e.id === undefined || e.id === null) continue;
-    byNormId.set(norm(String(e.id)), e.id);
-    if (typeof e.value === "string") byNormValue.set(norm(e.value), e.id);
-  }
-  return {
-    resolve(label: string) {
-      const n = norm(label);
-      return byNormId.get(n) ?? byNormValue.get(n);
-    },
-  };
-}
-
 /** Flatten the hierarchical activityArea dictionary onto its leaves (group.option[]). */
 function flattenActivityAreas(node: unknown): DictEntry[] {
   if (!Array.isArray(node)) return [];
@@ -88,28 +63,6 @@ function sCodedExpertise(node: unknown): DictEntry[] {
   return (node as DictEntry[]).filter((e) => e && typeof e.value === "string" && S_CODE_RE.test(e.value));
 }
 
-function asArray(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : [];
-}
-
-/**
- * Extract the dictionary id from an existing DT array element, tolerating every
- * shape BoondManager may return: a flat id string ("aws"), a typed-key object
- * ({ tool: "aws" } / { activityArea: "x" } / { expertiseArea: "y" }, possibly
- * nested as { tool: { id } }), or a generic { id } object.
- */
-function existingId(el: unknown, wrapKey?: string): string {
-  if (el && typeof el === "object") {
-    const o = el as Record<string, unknown>;
-    if (wrapKey && o[wrapKey] !== undefined && o[wrapKey] !== null) {
-      const v = o[wrapKey];
-      return v !== null && typeof v === "object" ? String((v as { id?: unknown }).id) : String(v);
-    }
-    if (o["id"] !== undefined && o["id"] !== null) return String(o["id"]);
-  }
-  return String(el);
-}
-
 /**
  * Merge (union, dedup) or replace a DT id-array, emitting the EXACT write shape
  * BoondManager expects for that field (verified against the TAB_DT storage spec
@@ -127,29 +80,9 @@ function buildArray(existing: unknown[], newIds: string[], mode: "merge" | "repl
   return wrapKey ? finalIds.map((id) => ({ [wrapKey]: id })) : finalIds;
 }
 
-/** Split a `"<label>|<level>"` entry into its label and optional level suffix (split on the LAST `|`). */
-function splitLevel(raw: string): { label: string; level?: string } {
-  const i = raw.lastIndexOf("|");
-  if (i < 0) return { label: raw.trim() };
-  return { label: raw.slice(0, i).trim(), level: raw.slice(i + 1).trim() };
-}
-
 // `type` (not `interface`) so these satisfy the Record<string, unknown> constraint
 // of mergeKeyed — interfaces can be augmented, so TS won't treat them as such.
-type ToolWrite = { tool: string; level: number };
 type LanguageWrite = { language: string; level: string };
-
-/** Coerce an existing DT tools element ({tool,level} | {id} | flat id) to the writable shape. */
-function normExistingTool(el: unknown): ToolWrite | null {
-  const id = existingId(el, "tool");
-  if (!id || id === "undefined" || id === "null") return null;
-  let level = 0;
-  if (el && typeof el === "object") {
-    const n = Number((el as Record<string, unknown>)["level"]);
-    if (Number.isInteger(n) && n >= 0 && n <= 5) level = n;
-  }
-  return { tool: id, level };
-}
 
 /** Coerce an existing DT languages element ({language,level} | flat "lang|level") to the writable shape. */
 function normExistingLanguage(el: unknown): LanguageWrite | null {
@@ -163,30 +96,6 @@ function normExistingLanguage(el: unknown): LanguageWrite | null {
   if (!s) return null;
   const i = s.indexOf("|");
   return i >= 0 ? { language: s.slice(0, i), level: s.slice(i + 1) } : { language: s, level: "" };
-}
-
-/**
- * Merge/replace a keyed object-array (tools keyed by `tool`, languages by
- * `language`): fresh entries win on key conflicts; in merge mode, existing
- * entries (read from the DT, then normalized to the writable shape) are kept
- * unless overridden. Dedups by key.
- */
-function mergeKeyed<T extends Record<string, unknown>>(
-  existing: unknown[],
-  fresh: T[],
-  keyField: keyof T & string,
-  norm: (el: unknown) => T | null,
-  mode: "merge" | "replace"
-): T[] {
-  const map = new Map<string, T>();
-  if (mode === "merge") {
-    for (const el of existing) {
-      const n = norm(el);
-      if (n) map.set(String(n[keyField]), n);
-    }
-  }
-  for (const f of fresh) map.set(String(f[keyField]), f);
-  return [...map.values()];
 }
 
 export interface TechnicalDataUpdateResult {
@@ -407,19 +316,7 @@ async function updateEntityTechnicalData(
   const expertiseIds = resolveAll(input.expertiseAreas, expertiseResolver, "expertiseAreas");
 
   // tools: "<outil>" or "<outil>|<niveau 0-5>" → { tool: <id>, level: <int, défaut 0> }.
-  const toolEntries: ToolWrite[] = [];
-  for (const raw of input.tools ?? []) {
-    const { label, level } = splitLevel(raw);
-    const id = toolResolver.resolve(label);
-    if (id === undefined) rejected.push(`tools: "${label}"`);
-    let lvl = 0;
-    if (level !== undefined && level !== "") {
-      const n = Number(level);
-      if (!Number.isInteger(n) || n < 0 || n > 5) rejected.push(`tools (niveau): "${raw}" (entier 0–5 attendu)`);
-      else lvl = n;
-    }
-    if (id !== undefined) toolEntries.push({ tool: String(id), level: lvl });
-  }
+  const toolEntries = parseToolEntries(input.tools, toolResolver, rejected);
 
   // languages: "<langue>|<niveau CEFR>" → { language: <id>, level: <CEFR id|""> }.
   const languageEntries: LanguageWrite[] = [];
@@ -522,7 +419,7 @@ function technicalDataDescription(entityLabel: string, idField: string, apiPath:
 
 Paramètres :
 - \`${idField}\` (requis) : ID du/de la ${entityLabel}.
-- \`tools\` (string[]) : outils/technos, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`. Outil = libellé OU id de \`setting.tool\`. Le libellé doit matcher la **value exacte** du dictionnaire (« C# » seul NE résout PAS → « .Net: C# » ou l'id « csharp »). Niveau = entier 0–5 (0 = non évalué, défaut si absent). Ex: ["Cloud: AWS|2", "React"].
+- \`tools\` (string[]) : outils/technos, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`. Outil = libellé OU id de \`setting.tool\`. Le libellé doit matcher la **value exacte** du dictionnaire (« C# » seul NE résout PAS → « .Net: C# » ou l'id « csharp »). ${LEVEL_LEGEND_FR}${LEVEL_NOTE_FREETEXT_CAP} Ex: ["Cloud: AWS|2", "React"].
 - \`activityAreas\` (string[]) : domaines (\`setting.activityArea\`, hiérarchique — feuilles « Profils »/« Certifications »).
 - \`expertiseAreas\` (string[]) : secteurs, **restreints au jeu codifié S1–S12** (\`setting.expertiseArea\` dont la value contient [S1]…[S12]). Une valeur hors S1–S12 est rejetée.
 - \`skills\` (string) : texte libre des compétences.

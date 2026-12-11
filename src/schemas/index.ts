@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MAX_SEARCH_PAGE, ACTIONS_MAX_PAGE_SIZE } from "../constants.js";
+import { LEVEL_LEGEND_FR, LEVEL_NOTE_NEED, LEVEL_NOTE_FREETEXT_CAP } from "../tools/tool-levels.js";
 
 // Common search schema
 export const SearchSchema = z
@@ -617,7 +618,7 @@ const technicalDataFields = {
     .array(z.string())
     .optional()
     .describe(
-      "Outils / technos, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. Niveau = entier 0–5 (0 = non évalué, défaut si absent ; hors 0–5 rejeté). Ex: ['Cloud: AWS|2','React']"
+      `Outils / technos, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_FREETEXT_CAP} Ex: ['Cloud: AWS|2','React']`
     ),
   references: z
     .array(referenceItem)
@@ -859,6 +860,18 @@ export const OpportunityUpdateSchema = z
     startDate: z.string().optional().describe("Date de début (YYYY-MM-DD)"),
     endDate: z.string().optional().describe("Date de fin (YYYY-MM-DD)"),
     description: z.string().optional().describe("Description / notes (attribut API `description`, et non `note`)"),
+    tools: z
+      .array(z.string())
+      .optional()
+      .describe(
+        `Outils attendus du besoin, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_NEED} Ex: ['datassas|4','Data : SSIS|3']`
+      ),
+    toolsMode: z
+      .enum(["merge", "replace"])
+      .optional()
+      .describe(
+        "merge (défaut) : union avec les outils existants du besoin, le niveau fourni écrase celui d'un outil déjà présent. replace : la liste fournie remplace toute la liste des outils."
+      ),
     ...orgAssignmentFields,
   })
   .strict();

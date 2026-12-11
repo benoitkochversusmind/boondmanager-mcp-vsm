@@ -3,7 +3,7 @@
 > Auto-generated from the server registrations. Do not edit by hand.
 > Regenerate with `npm run docs:tools` (CI fails if this file is stale).
 
-**184 tools** across **38 domains** · **12 prompts** · **21 resources**.
+**185 tools** across **38 domains** · **12 prompts** · **21 resources**.
 
 Hint legend: `read` (readOnlyHint), `write` (creates/updates), `delete` (destructiveHint), `idempotent` (idempotentHint), `open-world` (openWorldHint, e.g. paginated keyword search).
 
@@ -51,12 +51,13 @@ Hint legend: `read` (readOnlyHint), `write` (creates/updates), `delete` (destruc
 | `boond_agencies_get` | Détails d'une agence | read · idempotent |
 | `boond_agencies_search` | Rechercher des agences | read · idempotent · open-world |
 
-### application (2)
+### application (3)
 
 | Tool | Title | Hints |
 |---|---|---|
 | `boond_application_current_user` | Utilisateur courant BoondManager | read · idempotent |
 | `boond_application_dictionary` | Récupérer un dictionnaire BoondManager | read · idempotent |
+| `boond_application_tools_add` | Ajouter des outils au référentiel (admin) | write · idempotent |
 
 ### business_units (2)
 

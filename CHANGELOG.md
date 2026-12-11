@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.30.0] - 2026-12-11
+
+### Ajouté
+
+- **`boond_application_tools_add`** (admin) — ajoute des outils au référentiel `setting.tool` de BoondManager sans passer par l'interface d'administration. **Aperçu par défaut** (aucune écriture) ; écriture effective uniquement avec `confirm: true`, après validation de l'aperçu. Méthode sûre : sauvegarde des traductions (`POST /application/backup-dictionary`), puis `PUT /application/settings` avec la **liste complète** existante + ajouts (préserve `isEnabled` des outils désactivés), puis `PUT /application/dictionary` fr/en/es (liste complète), rafraîchissement du cache dictionnaire et relecture de contrôle. Non destructif et idempotent (un outil déjà présent avec le même libellé est ignoré). Tout conflit (id existant avec un autre libellé, libellé déjà porté par un autre id, doublon dans la demande) bloque sans écriture. Ids : 3–50 caractères `[a-z0-9]`, convention Boond préfixe catégorie + nom (ex. `datasnowflake` ↔ « Data : Snowflake »). Réservé aux comptes administrateurs (401/403 → message explicite).
+
 ## [1.29.0] - 2026-12-11
 
 ### Ajouté

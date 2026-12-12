@@ -46,6 +46,26 @@ const orderField = z.enum(["asc", "desc"]).optional().describe("Ordre de tri (as
 const intArray = (doc: string) => z.array(z.number().int()).optional().describe(doc);
 const strArray = (doc: string) => z.array(z.string()).optional().describe(doc);
 
+/**
+ * Some MCP clients serialize an array argument as its JSON text
+ * ('["a|3","b"]') when they lack the tool's input schema. Accept that form
+ * for the write-side tool lists: a string that parses to a JSON array is
+ * converted before validation. Anything else is left as-is, so validation
+ * still reports it. The published JSON schema stays a plain string array.
+ */
+export function parseJsonArrayString(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const s = v.trim();
+  if (!s.startsWith("[")) return v;
+  try {
+    const parsed: unknown = JSON.parse(s);
+    return Array.isArray(parsed) ? parsed : v;
+  } catch {
+    return v;
+  }
+}
+const lenientStrList = () => z.preprocess(parseJsonArrayString, z.array(z.string()).optional());
+
 // Shared "perimeter" filters available on every entity search (from RAML trait `searchable`).
 // These are the CORRECT filters for "my team / my agency / my N-1" — NOT the old `mainManagers`.
 const perimeterManagersField = intArray(
@@ -614,12 +634,9 @@ const referenceItem = z
   .strict();
 
 const technicalDataFields = {
-  tools: z
-    .array(z.string())
-    .optional()
-    .describe(
-      `Outils / technos, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_FREETEXT_CAP} Ex: ['Cloud: AWS|2','React']`
-    ),
+  tools: lenientStrList().describe(
+    `Outils / technos, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_FREETEXT_CAP} Ex: ['Cloud: AWS|2','React']`
+  ),
   references: z
     .array(referenceItem)
     .optional()
@@ -860,12 +877,9 @@ export const OpportunityUpdateSchema = z
     startDate: z.string().optional().describe("Date de début (YYYY-MM-DD)"),
     endDate: z.string().optional().describe("Date de fin (YYYY-MM-DD)"),
     description: z.string().optional().describe("Description / notes (attribut API `description`, et non `note`)"),
-    tools: z
-      .array(z.string())
-      .optional()
-      .describe(
-        `Outils attendus du besoin, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_NEED} Ex: ['datassas|4','Data : SSIS|3']`
-      ),
+    tools: lenientStrList().describe(
+      `Outils attendus du besoin, format '<outil>' ou '<outil>|<niveau>'. Outil = libellé OU id setting.tool. ${LEVEL_LEGEND_FR}${LEVEL_NOTE_NEED} Ex: ['datassas|4','Data : SSIS|3']`
+    ),
     toolsMode: z
       .enum(["merge", "replace"])
       .optional()

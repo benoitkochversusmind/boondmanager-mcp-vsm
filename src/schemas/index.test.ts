@@ -680,3 +680,25 @@ describe("DictionaryGetSchema", () => {
     expect(DictionaryGetSchema.safeParse({}).success).toBe(false);
   });
 });
+
+describe("tools lists sent as JSON text (clients without the input schema)", () => {
+  it("converts a JSON-array string to an array on the 3 write-side tools fields", async () => {
+    const { OpportunityUpdateSchema, CandidateTechnicalDataUpdateSchema, ResourceTechnicalDataUpdateSchema } =
+      await import("./index.js");
+    expect(OpportunityUpdateSchema.parse({ id: "4736", tools: '["datassas|4", "Data : SSIS|3"]' }).tools).toEqual([
+      "datassas|4",
+      "Data : SSIS|3",
+    ]);
+    expect(CandidateTechnicalDataUpdateSchema.parse({ candidateId: "1", tools: '["aws|2"]' }).tools).toEqual(["aws|2"]);
+    expect(ResourceTechnicalDataUpdateSchema.parse({ resourceId: "1", tools: '["aws|2"]' }).tools).toEqual(["aws|2"]);
+  });
+
+  it("still accepts a real array and still rejects a non-array string", async () => {
+    const { OpportunityUpdateSchema, parseJsonArrayString } = await import("./index.js");
+    expect(OpportunityUpdateSchema.parse({ id: "1", tools: ["a|1"] }).tools).toEqual(["a|1"]);
+    expect(OpportunityUpdateSchema.safeParse({ id: "1", tools: "datassas|4" }).success).toBe(false);
+    expect(OpportunityUpdateSchema.safeParse({ id: "1", tools: "[not json" }).success).toBe(false);
+    expect(OpportunityUpdateSchema.safeParse({ id: "1", tools: '{"a":1}' }).success).toBe(false);
+    expect(parseJsonArrayString(42)).toBe(42);
+  });
+});

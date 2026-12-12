@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.30.4] - 2026-12-12
+
+### Corrigé
+
+- **Listes `tools` envoyées en texte JSON** : certains clients MCP qui n'ont pas reçu le schéma d'entrée d'un outil sérialisent une liste en texte (`'["datassas|4"]'`), rejeté jusqu'ici avec « expected array, received string ». Le paramètre `tools` de `boond_opportunities_update`, `boond_candidates_technical_data_update` et `boond_resources_technical_data_update` accepte désormais ce format : un texte qui se lit comme un tableau JSON est converti avant validation. Toute autre chaîne reste refusée, et le schéma publié aux clients est inchangé (liste de textes).
+
 ## [1.30.3] - 2026-12-11
 
 ### Corrigé

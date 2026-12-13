@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.31.0] - 2026-12-13
+
+### Corrigé
+
+- **Outils d'un besoin : l'écriture ne fonctionnait pas.** La 1.29.0 envoyait `tools` au format `[{ tool, level }]`, celui des dossiers techniques. Or la RAML (`opportunities/informationBodyPut`, colonne `AO_OUTILS`) définit les outils d'un besoin comme une **simple liste d'ids, sans niveau**. BoondManager ignorait le contenu sans erreur et l'outil affichait « ✅ » avec 0 outil. Le CHANGELOG 1.29.0 affirmait à tort que le format avait été vérifié en live. Désormais :
+  - `boond_opportunities_update` envoie la liste d'ids (`merge` = union avec l'existant, `replace` = liste fournie).
+  - La syntaxe `"<outil>|<niveau>"` reste acceptée : le niveau est contrôlé (0–5) mais **non enregistré**, et le retour l'indique (« ⚠️ Niveaux non enregistrés »).
+  - **Relecture obligatoire** après écriture : si BoondManager n'a pas enregistré exactement la liste envoyée, l'outil renvoie une erreur (envoyés / relus) au lieu d'un faux succès.
+  - `boond_opportunities_get` liste les outils du besoin avec leur libellé, sans niveau.
+- **Niveaux du dossier technique (candidats / ressources)** : l'API n'accepte que **1 à 5** (`technicalDatas/bodyPut`). Un outil passé sans niveau est maintenant écrit au **niveau 1** (au lieu de 0, que l'API refuse ou ignore) ; un niveau 0 explicite est refusé avec un message clair. Lors d'une fusion, un outil existant sans niveau valide est renvoyé au niveau 1, pour qu'une entrée héritée ne fasse pas rejeter toute l'écriture.
+
+### Modifié
+
+- Descriptions mises à jour : le paramètre `tools` d'un besoin n'affiche plus la légende de niveaux (sans objet) ; le dossier technique précise la plage 1–5 ; le workflow `cartographie_competences` ne présente plus l'échelle comme commune aux besoins.
+- Message d'outil non résolu : renvoie vers le libellé exact (« Data : Snowflake ») et vers `boond_application_tools_add`.
+
 ## [1.30.4] - 2026-12-12
 
 ### Corrigé

@@ -547,7 +547,7 @@ export const PROMPTS: PromptDefinition[] = [
         "   - `resourceStates` filtrés sur les états « actif » (consulter `setting.state.resource` via `boond_application_dictionary`)",
         "   - `pageSize: 100` (paginer si > 100)",
         "2. Récupérer le dictionnaire `setting.tool` (et `setting.expertiseArea`, `setting.languageSpoken`) via `boond_application_dictionary` pour traduire les IDs en libellés.",
-        `   - Référentiel de niveaux (identique côté candidats, ressources et besoins) : ${LEVEL_LEGEND_FR} Pour comparer avec un dossier de compétences Showcase (0–100), convertir au plus proche : niveau Boond ≈ arrondi(valeur Showcase ÷ 20).`,
+        `   - Référentiel de niveaux (dossiers techniques candidats et ressources ; les besoins n'ont pas de niveau dans BoondManager) : ${LEVEL_LEGEND_FR} Pour comparer avec un dossier de compétences Showcase (0–100), convertir au plus proche : niveau Boond ≈ arrondi(valeur Showcase ÷ 20).`,
         "3. Pour chaque ressource (par batchs parallèles), appeler `boond_resources_technical_data` et extraire `tools`, `expertiseAreas`, `languages`, `experiences`.",
         "4. Agréger côté agent :",
         `   - **Top ${top}** : compétences les plus représentées (nb de ressources)`,

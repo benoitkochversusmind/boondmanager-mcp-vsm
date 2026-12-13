@@ -152,48 +152,88 @@ describe("registerOpportunityTools", () => {
       .mock.calls.find((c) => c[0] === "boond_opportunities_update")![2] as UpdateHandler;
   }
 
-  /** apiRequest mock: GET /information returns `existing` tools; PUT echoes its body. */
-  function mockApi(existing: unknown[]) {
+  /**
+   * Stateful apiRequest mock: GET /information returns the besoin's current tools,
+   * PUT stores what was sent (unless `ignoreWrites`, mimicking BoondManager silently
+   * dropping a malformed tools payload) and echoes it.
+   */
+  function mockApi(existing: unknown[], opts: { ignoreWrites?: boolean } = {}) {
+    let stored: unknown[] = existing;
     const api = vi.spyOn(boondClient, "apiRequest");
     api.mockReset();
     api.mockImplementation(async (path, method, body) => {
-      if (method === "GET") return { data: { id: "4736", attributes: { tools: existing } } } as never;
+      if (method === "GET") return { data: { id: "4736", attributes: { tools: stored } } } as never;
       const sent = (body as { data?: { attributes?: Record<string, unknown> } })?.data?.attributes ?? {};
+      if (!opts.ignoreWrites && Array.isArray(sent.tools)) stored = sent.tools;
       return { data: { id: "4736", attributes: sent } } as never;
     });
     return api;
   }
 
-  it("merge: unions the besoin's existing tools, fresh level wins (read-modify-write via /information)", async () => {
+  const sentTools = (api: ReturnType<typeof mockApi>) => {
+    const put = api.mock.calls.find((c) => c[1] === "PUT");
+    return (put![2] as { data: { attributes: { tools: unknown[] } } }).data.attributes.tools;
+  };
+
+  it("merge: sends a flat id list (no level — besoin format), union with existing", async () => {
     mockDictionary();
-    const api = mockApi([{ tool: "1", level: 1 }]); // C# already at level 1
+    const api = mockApi(["1"]); // C# already expected
     const handler = updateHandler();
-    await handler({ id: "4736", tools: ["React|3", "C#|4"] }); // default mode = merge
+    const res = await handler({ id: "4736", tools: ["React", "C#"] }); // default mode = merge
     const put = api.mock.calls.find((c) => c[1] === "PUT");
     expect(put![0]).toBe("/opportunities/4736/information");
-    const tools = (put![2] as { data: { attributes: { tools: unknown[] } } }).data.attributes.tools;
-    expect(tools).toContainEqual({ tool: "1", level: 4 }); // fresh level overrides existing C#
-    expect(tools).toContainEqual({ tool: "2", level: 3 }); // React added
-    expect(tools).toHaveLength(2);
+    expect(sentTools(api)).toEqual(["1", "2"]);
+    expect(res.isError).toBeFalsy();
+    expect(res.content[0].text).toContain("Outils du besoin (2)");
+    expect(res.content[0].text).not.toContain("Niveaux non enregistrés");
   });
 
-  it("replace: the provided list replaces the whole besoin tools list", async () => {
+  it("levels are accepted but not stored, and the return says so", async () => {
     mockDictionary();
-    const api = mockApi([{ tool: "1", level: 1 }]);
+    const api = mockApi([]);
     const handler = updateHandler();
-    await handler({ id: "4736", tools: ["React|2"], toolsMode: "replace" });
-    const put = api.mock.calls.find((c) => c[1] === "PUT");
-    const tools = (put![2] as { data: { attributes: { tools: unknown[] } } }).data.attributes.tools;
-    expect(tools).toEqual([{ tool: "2", level: 2 }]);
+    const res = await handler({ id: "4736", tools: ["React|3", "C#"] });
+    expect(sentTools(api)).toEqual(["2", "1"]);
+    expect(res.content[0].text).toContain("⚠️ Niveaux non enregistrés");
+    expect(res.content[0].text).toContain("React|3");
   });
 
-  it("blocks on an unresolved tool label — no write (Snowflake absent du dictionnaire)", async () => {
+  it("replace: the provided list replaces the whole besoin tools list (no read before write)", async () => {
+    mockDictionary();
+    const api = mockApi(["1"]);
+    const handler = updateHandler();
+    await handler({ id: "4736", tools: ["React"], toolsMode: "replace" });
+    expect(sentTools(api)).toEqual(["2"]);
+    const gets = api.mock.calls.filter((c) => c[1] === "GET");
+    expect(gets).toHaveLength(1); // read-back only
+  });
+
+  it("tolerates legacy `{ tool, level }` elements in the existing list (merge keeps their id)", async () => {
+    mockDictionary();
+    const api = mockApi([{ tool: "1", level: 2 }]);
+    const handler = updateHandler();
+    await handler({ id: "4736", tools: ["React"] });
+    expect(sentTools(api)).toEqual(["1", "2"]);
+  });
+
+  it("errors (no false ✅) when BoondManager does not persist the tools", async () => {
+    mockDictionary();
+    mockApi([], { ignoreWrites: true });
+    const handler = updateHandler();
+    const res = await handler({ id: "4736", tools: ["React"] });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain("n'a pas enregistré les outils");
+    expect(res.content[0].text).toContain("Envoyés : 2");
+  });
+
+  it("blocks on an unresolved tool label — no write", async () => {
     mockDictionary();
     const api = mockApi([]);
     const handler = updateHandler();
     const res = await handler({ id: "4736", tools: ["Snowflake|4"] });
     expect(res.isError).toBe(true);
     expect(res.content[0].text).toContain("Snowflake");
+    expect(res.content[0].text).toContain("boond_application_tools_add");
     expect(api.mock.calls.some((c) => c[1] === "PUT")).toBe(false);
   });
 
@@ -207,7 +247,7 @@ describe("registerOpportunityTools", () => {
   });
 
   it("without `tools`, a title-only update sends no tools attribute and reads nothing", async () => {
-    const api = mockApi([{ tool: "1", level: 1 }]);
+    const api = mockApi(["1"]);
     const handler = updateHandler();
     await handler({ id: "4736", title: "Nouveau titre" });
     const put = api.mock.calls.find((c) => c[1] === "PUT");
@@ -217,10 +257,10 @@ describe("registerOpportunityTools", () => {
     expect(api.mock.calls.some((c) => c[1] === "GET")).toBe(false); // no read-modify-write when tools absent
   });
 
-  it("get (no tab) appends the labeled tools block", async () => {
+  it("get (no tab) appends the labeled tools block (ids only, no level)", async () => {
     mockDictionary();
     vi.spyOn(boondClient, "fetchEntityWithInformation").mockResolvedValue({
-      data: { id: "4736", attributes: { tools: [{ tool: "2", level: 3 }] } },
+      data: { id: "4736", attributes: { tools: ["2"] } },
     } as never);
     registerOpportunityTools(server);
     const getHandler = vi
@@ -231,5 +271,6 @@ describe("registerOpportunityTools", () => {
     const res = await getHandler({ id: "4736" });
     expect(res.content[0].text).toContain("Outils attendus (1)");
     expect(res.content[0].text).toContain("React (2)");
+    expect(res.content[0].text).not.toContain("niveau");
   });
 });

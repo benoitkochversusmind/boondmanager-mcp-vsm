@@ -13,6 +13,8 @@ import {
   normExistingTool,
   parseToolEntries,
   LEVEL_LEGEND_FR,
+  LEVEL_NOTE_TECHDATA,
+  TECHDATA_LEVELS,
   LEVEL_NOTE_FREETEXT_CAP,
   type DictEntry,
   type Resolver,
@@ -316,7 +318,7 @@ async function updateEntityTechnicalData(
   const expertiseIds = resolveAll(input.expertiseAreas, expertiseResolver, "expertiseAreas");
 
   // tools: "<outil>" or "<outil>|<niveau 0-5>" → { tool: <id>, level: <int, défaut 0> }.
-  const toolEntries = parseToolEntries(input.tools, toolResolver, rejected);
+  const toolEntries = parseToolEntries(input.tools, toolResolver, rejected, TECHDATA_LEVELS);
 
   // languages: "<langue>|<niveau CEFR>" → { language: <id>, level: <CEFR id|""> }.
   const languageEntries: LanguageWrite[] = [];
@@ -419,7 +421,7 @@ function technicalDataDescription(entityLabel: string, idField: string, apiPath:
 
 Paramètres :
 - \`${idField}\` (requis) : ID du/de la ${entityLabel}.
-- \`tools\` (string[]) : outils/technos, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`. Outil = libellé OU id de \`setting.tool\`. Le libellé doit matcher la **value exacte** du dictionnaire (« C# » seul NE résout PAS → « .Net: C# » ou l'id « csharp »). ${LEVEL_LEGEND_FR}${LEVEL_NOTE_FREETEXT_CAP} Ex: ["Cloud: AWS|2", "React"].
+- \`tools\` (string[]) : outils/technos, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`. Outil = libellé OU id de \`setting.tool\`. Le libellé doit matcher la **value exacte** du dictionnaire (« C# » seul NE résout PAS → « .Net: C# » ou l'id « csharp »). ${LEVEL_LEGEND_FR}${LEVEL_NOTE_TECHDATA}${LEVEL_NOTE_FREETEXT_CAP} Ex: ["Cloud: AWS|2", "React"].
 - \`activityAreas\` (string[]) : domaines (\`setting.activityArea\`, hiérarchique — feuilles « Profils »/« Certifications »).
 - \`expertiseAreas\` (string[]) : secteurs, **restreints au jeu codifié S1–S12** (\`setting.expertiseArea\` dont la value contient [S1]…[S12]). Une valeur hors S1–S12 est rejetée.
 - \`skills\` (string) : texte libre des compétences.

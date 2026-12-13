@@ -118,10 +118,10 @@ describe("updateCandidateTechnicalData — label→id resolution", () => {
     expect(path).toBe("/technical-datas/29489");
     expect(method).toBe("PUT");
     // tools are wrapped as { tool: <id>, level: <int> } objects (BoondManager rejects
-    // flat ids with 1017 on /tools/0/tool because tools carry a level; default 0).
+    // flat ids with 1017 on /tools/0/tool because tools carry a level; default 1: the API accepts 1–5).
     expect(putAttrs(api)["tools"]).toEqual([
-      { tool: "1", level: 0 },
-      { tool: "2", level: 0 },
+      { tool: "1", level: 1 },
+      { tool: "2", level: 1 },
     ]);
     expect(res.tdId).toBe("29489");
     // untouched fields are NOT sent
@@ -140,7 +140,7 @@ describe("updateCandidateTechnicalData — label→id resolution", () => {
       mode: "merge",
     });
     const attrs = putAttrs(api);
-    expect(attrs["tools"]).toEqual([{ tool: "2", level: 0 }]); // wrapped + default level 0
+    expect(attrs["tools"]).toEqual([{ tool: "2", level: 1 }]); // wrapped + default level 1 (Boond accepts 1–5)
     expect(attrs["activityAreas"]).toEqual(["10"]); // flat
     expect(attrs["expertiseAreas"]).toEqual(["100"]); // flat
   });
@@ -151,7 +151,7 @@ describe("updateCandidateTechnicalData — label→id resolution", () => {
     await updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|4", "React"], mode: "merge" });
     expect(putAttrs(api)["tools"]).toEqual([
       { tool: "1", level: 4 }, // explicit level
-      { tool: "2", level: 0 }, // no level → 0
+      { tool: "2", level: 1 }, // no level → 1
     ]);
   });
 
@@ -244,7 +244,7 @@ describe("updateCandidateTechnicalData — merge vs replace", () => {
     });
     expect(putAttrs(api)["tools"]).toEqual([
       { tool: "1", level: 3 }, // existing level preserved
-      { tool: "2", level: 0 },
+      { tool: "2", level: 1 },
     ]);
   });
 
@@ -260,8 +260,8 @@ describe("updateCandidateTechnicalData — merge vs replace", () => {
     const api = mockApi({ tools: ["1"] }); // defensive: flat existing
     await updateCandidateTechnicalData({ candidateId: "29514", tools: ["React"], mode: "merge" });
     expect(putAttrs(api)["tools"]).toEqual([
-      { tool: "1", level: 0 },
-      { tool: "2", level: 0 },
+      { tool: "1", level: 1 },
+      { tool: "2", level: 1 },
     ]);
   });
 
@@ -278,7 +278,7 @@ describe("updateCandidateTechnicalData — merge vs replace", () => {
       tools: ["React"],
       mode: "replace",
     });
-    expect(putAttrs(api)["tools"]).toEqual([{ tool: "2", level: 0 }]);
+    expect(putAttrs(api)["tools"]).toEqual([{ tool: "2", level: 1 }]);
   });
 
   it("defaults to merge when mode is omitted", async () => {
@@ -286,8 +286,8 @@ describe("updateCandidateTechnicalData — merge vs replace", () => {
     const api = mockApi({ tools: [{ tool: "1", level: 0 }] });
     await updateCandidateTechnicalData({ candidateId: "29514", tools: ["React"] });
     expect(putAttrs(api)["tools"]).toEqual([
-      { tool: "1", level: 0 },
-      { tool: "2", level: 0 },
+      { tool: "1", level: 1 },
+      { tool: "2", level: 1 },
     ]);
   });
 
@@ -614,17 +614,24 @@ describe("updateCandidateTechnicalData — references (professional experiences)
 describe("updateCandidateTechnicalData — tool level validation", () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it("rejects a tool level outside 0–5 (blocking, no write)", async () => {
+  it("rejects a tool level outside 1–5 (blocking, no write)", async () => {
     mockDictionary();
     const api = mockApi({ tools: [] });
-    await expect(updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|9"] })).rejects.toThrow(/0–5/);
+    await expect(updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|9"] })).rejects.toThrow(/1–5/);
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("rejects an explicit level 0 (technical data accepts 1–5 only), no write", async () => {
+    mockDictionary();
+    const api = mockApi({ tools: [] });
+    await expect(updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|0"] })).rejects.toThrow(/1–5/);
     expect(api).not.toHaveBeenCalled();
   });
 
   it("rejects a non-integer tool level (blocking, no write)", async () => {
     mockDictionary();
     const api = mockApi({ tools: [] });
-    await expect(updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|abc"] })).rejects.toThrow(/0–5/);
+    await expect(updateCandidateTechnicalData({ candidateId: "29514", tools: ["C#|abc"] })).rejects.toThrow(/1–5/);
     expect(api).not.toHaveBeenCalled();
   });
 });
@@ -670,7 +677,7 @@ describe("updateResourceTechnicalData — same logic, resource lookup path", () 
     const [path, method] = api.mock.calls.find((c) => c[1] === "PUT")!;
     expect(path).toBe("/technical-datas/29489");
     expect(method).toBe("PUT");
-    expect(putAttrs(api)["tools"]).toEqual([{ tool: "1", level: 0 }]);
+    expect(putAttrs(api)["tools"]).toEqual([{ tool: "1", level: 1 }]);
     expect(putAttrs(api)["expertiseAreas"]).toEqual(["100"]);
   });
 

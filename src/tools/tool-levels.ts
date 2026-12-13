@@ -51,7 +51,20 @@ export const LEVEL_LEGEND_FR =
   "5 = encadre techniquement une équipe. Correspondance Showcase : niveau × 20.";
 
 /** Besoin-specific addendum: on a besoin the level is the minimum expected. */
-export const LEVEL_NOTE_NEED = " Sur un besoin, le niveau est le niveau minimal attendu.";
+/**
+ * BoondManager stores a besoin's tools as a flat list of ids (RAML
+ * opportunities/informationBodyPut: `tools: string[]`, column AO_OUTILS) —
+ * there is NO level on a besoin, unlike technical data (`{ tool, level }`).
+ */
+export const LEVEL_NOTE_NEED =
+  " Sur un besoin, BoondManager ne stocke PAS de niveau (liste d'outils seule) : un niveau fourni est contrôlé (0–5) mais non enregistré, et le retour le signale.";
+
+/** Technical data (candidates/resources): the API only accepts levels 1–5 (RAML technicalDatas/bodyPut). */
+export const LEVEL_NOTE_TECHDATA =
+  " Dossier technique : BoondManager n'accepte que les niveaux 1–5 ; un outil sans niveau est écrit au niveau 1, un niveau 0 est refusé.";
+
+/** Level bounds accepted by the technical-data endpoint. */
+export const TECHDATA_LEVELS = { minLevel: 1, defaultLevel: 1 } as const;
 
 /** Candidate/resource addendum: a tool only cited in free-text (no mission) caps at 2. */
 export const LEVEL_NOTE_FREETEXT_CAP =
@@ -142,13 +155,18 @@ export function splitLevel(raw: string): { label: string; level?: string } {
 export type ToolWrite = { tool: string; level: number };
 
 /** Coerce an existing tools element ({tool,level} | {id} | flat id) to the writable shape. */
+/**
+ * Existing technical-data tool → writable `{ tool, level }`. The endpoint only
+ * accepts levels 1–5, so a missing/0/out-of-range level is written back as 1 —
+ * otherwise one legacy entry would make BoondManager reject the whole PUT.
+ */
 export function normExistingTool(el: unknown): ToolWrite | null {
   const id = existingId(el, "tool");
   if (!id || id === "undefined" || id === "null") return null;
-  let level = 0;
+  let level: number = TECHDATA_LEVELS.defaultLevel;
   if (el && typeof el === "object") {
     const n = Number((el as Record<string, unknown>)["level"]);
-    if (Number.isInteger(n) && n >= MIN_LEVEL && n <= MAX_LEVEL) level = n;
+    if (Number.isInteger(n) && n >= TECHDATA_LEVELS.minLevel && n <= MAX_LEVEL) level = n;
   }
   return { tool: id, level };
 }
@@ -182,17 +200,24 @@ export function mergeKeyed<T extends Record<string, unknown>>(
  * labels and out-of-range levels are pushed to `rejected` (caller decides to
  * block) — a resolved entry is still emitted only when its label resolved.
  */
-export function parseToolEntries(raws: string[] | undefined, resolver: Resolver, rejected: string[]): ToolWrite[] {
+export function parseToolEntries(
+  raws: string[] | undefined,
+  resolver: Resolver,
+  rejected: string[],
+  opts: { minLevel?: number; defaultLevel?: number } = {}
+): ToolWrite[] {
+  const minLevel = opts.minLevel ?? MIN_LEVEL;
+  const defaultLevel = opts.defaultLevel ?? MIN_LEVEL;
   const out: ToolWrite[] = [];
   for (const raw of raws ?? []) {
     const { label, level } = splitLevel(raw);
     const id = resolver.resolve(label);
     if (id === undefined) rejected.push(`tools: "${label}"`);
-    let lvl = 0;
+    let lvl = defaultLevel;
     if (level !== undefined && level !== "") {
       const n = Number(level);
-      if (!Number.isInteger(n) || n < MIN_LEVEL || n > MAX_LEVEL)
-        rejected.push(`tools (niveau): "${raw}" (entier 0–5 attendu)`);
+      if (!Number.isInteger(n) || n < minLevel || n > MAX_LEVEL)
+        rejected.push(`tools (niveau): "${raw}" (entier ${minLevel}–${MAX_LEVEL} attendu)`);
       else lvl = n;
     }
     if (id !== undefined) out.push({ tool: String(id), level: lvl });
@@ -220,12 +245,15 @@ export function renderToolList(tools: unknown[], labelMap: Map<string, string>):
   for (const t of tools) {
     const id = existingId(t, "tool");
     if (!id || id === "undefined" || id === "null") continue;
-    let level = 0;
-    if (t && typeof t === "object") {
-      const n = Number((t as Record<string, unknown>)["level"]);
-      if (Number.isInteger(n)) level = n;
-    }
     const label = labelMap.get(id) ?? id;
+    // A besoin's tools are bare ids (no level stored): print the label only.
+    const rawLevel = t && typeof t === "object" ? (t as Record<string, unknown>)["level"] : undefined;
+    if (rawLevel === undefined || rawLevel === null) {
+      lines.push(`  - ${label} (${id})`);
+      continue;
+    }
+    const n = Number(rawLevel);
+    const level = Number.isInteger(n) ? n : 0;
     const lvl = levelLabel(level);
     lines.push(`  - ${label} (${id}) — niveau ${level}${lvl ? ` (${lvl})` : ""}`);
   }

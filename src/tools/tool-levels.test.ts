@@ -9,6 +9,7 @@ import {
   boondToShowcaseLevel,
   buildResolver,
   parseToolEntries,
+  TECHDATA_LEVELS,
   mergeKeyed,
   normExistingTool,
   buildToolLabelMap,
@@ -37,7 +38,7 @@ describe("LEVEL_SCALE reference", () => {
     expect(LEVEL_LEGEND_FR).toContain("0 = non évalué");
     expect(LEVEL_LEGEND_FR).toContain("encadre techniquement une équipe");
     expect(LEVEL_LEGEND_FR).toContain("niveau × 20");
-    expect(LEVEL_NOTE_NEED).toContain("niveau minimal attendu");
+    expect(LEVEL_NOTE_NEED).toContain("ne stocke PAS de niveau");
     expect(LEVEL_NOTE_FREETEXT_CAP).toContain("ne pas dépasser 2");
   });
 });
@@ -71,6 +72,21 @@ describe("splitLevel", () => {
 
 describe("parseToolEntries", () => {
   const resolver = buildResolver(TOOLS);
+
+  it("with TECHDATA_LEVELS: missing level → 1, explicit 0 rejected (technical data accepts 1–5)", () => {
+    const rejected: string[] = [];
+    const out = parseToolEntries(["React", "c#|0"], resolver, rejected, TECHDATA_LEVELS);
+    expect(out).toEqual([
+      { tool: "2", level: 1 },
+      { tool: "1", level: 1 },
+    ]);
+    expect(rejected).toEqual(['tools (niveau): "c#|0" (entier 1–5 attendu)']);
+  });
+
+  it("renderToolList prints bare ids (besoin) without a level", () => {
+    const map = new Map([["2", "React"]]);
+    expect(renderToolList(["2"], map)).toBe("  - React (2)");
+  });
 
   it("resolves labels (case/accent-insensitive) and defaults missing level to 0", () => {
     const rejected: string[] = [];

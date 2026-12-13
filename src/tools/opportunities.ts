@@ -28,8 +28,8 @@ import {
   buildToolLabelMap,
   renderToolList,
   parseToolEntries,
-  mergeKeyed,
-  normExistingTool,
+  splitLevel,
+  existingId,
   asArray,
   type DictEntry,
   type Resolver,
@@ -141,7 +141,7 @@ Returns : liste paginée des opportunités. Utiliser \`boond_opportunities_get\`
 
 const OPPORTUNITY_GET_DESCRIPTION = `Récupère les informations détaillées d'une opportunité (besoin) par son ID.
 
-Sans \`tab\`, la sortie agrège automatiquement l'endpoint principal ET l'onglet \`information\` (parallèle, fusion des \`attributes\` et union de \`included[]\`), et ajoute en clair la liste des **outils attendus** avec leur libellé (résolu via \`setting.tool\`) et leur niveau. Si \`tab\` est fourni (ex: 'positionings', 'actions'), seul cet onglet est renvoyé.
+Sans \`tab\`, la sortie agrège automatiquement l'endpoint principal ET l'onglet \`information\` (parallèle, fusion des \`attributes\` et union de \`included[]\`), et ajoute en clair la liste des **outils attendus** avec leur libellé (résolu via \`setting.tool\`) — BoondManager ne stocke pas de niveau sur les outils d'un besoin. Si \`tab\` est fourni (ex: 'positionings', 'actions'), seul cet onglet est renvoyé.
 
 Args:
   - id (string): Identifiant unique de l'opportunité
@@ -151,7 +151,7 @@ Returns: Données JSON complètes de l'opportunité (+ outils libellés).`;
 
 const OPPORTUNITY_UPDATE_DESCRIPTION = `Met à jour une opportunité (besoin). Seuls les champs fournis sont modifiés : \`title\`, \`state\`, \`startDate\`, \`endDate\`, \`description\`, \`mainManager\`/\`agency\`/\`pole\` (ID ou libellé) et les **outils attendus** (\`tools\`).
 
-Outils (\`tools\`, format \`"<outil>"\` ou \`"<outil>|<niveau>"\`) : résolution libellé→id via \`setting.tool\` (insensible casse/accents). Tout libellé non résolu ou niveau hors 0–5 est une **erreur bloquante** (aucune écriture partielle). \`toolsMode\` : \`merge\` (défaut, union avec l'existant, le niveau fourni écrase) ou \`replace\` (remplace toute la liste). Stratégie read-modify-write via \`/opportunities/{id}/information\`. Le retour reliste les outils écrits avec id, libellé et niveau.
+Outils (\`tools\`, liste de libellés ou d'ids \`setting.tool\`) : résolution libellé→id insensible casse/accents ; tout libellé non résolu est une **erreur bloquante** (aucune écriture). **BoondManager ne stocke pas de niveau sur les outils d'un besoin** (liste d'ids seule) : la syntaxe \`"<outil>|<niveau>"\` est tolérée, le niveau est contrôlé (0–5) mais non enregistré, et le retour le signale. \`toolsMode\` : \`merge\` (défaut, union avec l'existant) ou \`replace\` (remplace toute la liste). Read-modify-write via \`/opportunities/{id}/information\`, puis relecture : si BoondManager n'a pas enregistré exactement la liste envoyée, l'outil renvoie une erreur.
 
 Returns: Confirmation + données mises à jour (outils libellés).`;
 
@@ -175,11 +175,19 @@ function toolsOf(response: JsonApiResponse): unknown[] {
   return asArray((entity?.attributes as Record<string, unknown> | undefined)?.["tools"]);
 }
 
+/** Tool ids of a besoin (bare strings; tolerates `{ tool }` / `{ id }` objects). */
+function toolIdsOf(response: JsonApiResponse): string[] {
+  return toolsOf(response)
+    .map((el) => existingId(el, "tool"))
+    .filter((id) => id && id !== "undefined" && id !== "null");
+}
+
 function toolRejectionError(rejected: string[]): Error {
   return new Error(
     "Entrée(s) outil non résolue(s) ou invalide(s) — aucune écriture effectuée. Vérifiez l'orthographe " +
-      "(ou l'id) via `boond_application_dictionary` (setting.tool). Un outil absent du dictionnaire " +
-      "(ex: Snowflake, Alteryx) doit d'abord être ajouté côté administration BoondManager.\n  - " +
+      "(ou l'id) via `boond_application_dictionary` (setting.tool) : le libellé doit être exact " +
+      "(« Snowflake » seul ne résout pas, « Data : Snowflake » ou l'id « datasnowflake » oui). Un outil absent " +
+      "du référentiel s'ajoute via `boond_application_tools_add` (administrateurs).\n  - " +
       rejected.join("\n  - ")
   );
 }
@@ -206,17 +214,28 @@ function registerOpportunityUpdateTool(server: McpServer): void {
         });
         if (rejected.length > 0) throw orgAssignmentError(rejected);
 
-        // tools: resolve labels, read current besoin tools, merge/replace (read-modify-write).
+        // tools: a besoin stores a flat list of tool ids (no level — RAML
+        // opportunities/informationBodyPut). Resolve labels, then merge/replace
+        // against the current list (read-modify-write).
         let labelMap: Map<string, string> | undefined;
+        let expectedIds: string[] | undefined;
+        const ignoredLevels: string[] = [];
         if (tools !== undefined) {
           const dict = await loadToolDictionary();
           labelMap = dict.labelMap;
           const toolRejected: string[] = [];
           const toolEntries = parseToolEntries(tools as string[], dict.resolver, toolRejected);
           if (toolRejected.length > 0) throw toolRejectionError(toolRejected);
+          for (const raw of tools as string[]) {
+            const { level } = splitLevel(raw);
+            if (level !== undefined && level !== "") ignoredLevels.push(raw);
+          }
           const mode = (toolsMode as "merge" | "replace" | undefined) ?? "merge";
-          const current = await apiRequest(`/opportunities/${oppId}/information`, "GET");
-          attrs.tools = mergeKeyed(toolsOf(current), toolEntries, "tool", normExistingTool, mode);
+          const fresh = toolEntries.map((e) => e.tool);
+          const base =
+            mode === "merge" ? toolIdsOf(await apiRequest(`/opportunities/${oppId}/information`, "GET")) : [];
+          expectedIds = [...new Set([...base, ...fresh])];
+          attrs.tools = expectedIds;
         }
 
         const body = buildJsonApiBody("opportunity", attrs, oppId, relationships);
@@ -231,12 +250,27 @@ function registerOpportunityUpdateTool(server: McpServer): void {
         }
 
         const lines = [`✅ opportunité (besoin) #${oppId} mise à jour.`];
-        if (tools !== undefined && labelMap) {
-          // Re-read to list the authoritative tools written, with labels + levels.
+        if (expectedIds && labelMap) {
+          // Re-read: BoondManager silently ignores a malformed tools payload, so
+          // only the read-back proves the write.
           const after = await apiRequest(`/opportunities/${oppId}/information`, "GET");
-          const writtenTools = toolsOf(after);
-          const rendered = renderToolList(writtenTools, labelMap);
-          lines.push(`   Outils du besoin (${writtenTools.length}) :`, rendered || "   (aucun)");
+          const writtenIds = toolIdsOf(after);
+          const same = writtenIds.length === expectedIds.length && expectedIds.every((t) => writtenIds.includes(t));
+          if (!same) {
+            throw new Error(
+              `BoondManager n'a pas enregistré les outils attendus du besoin #${oppId} ` +
+                `(les autres champs fournis ont été envoyés).\n  Envoyés : ${expectedIds.join(", ") || "(aucun)"}` +
+                `\n  Relus : ${writtenIds.join(", ") || "(aucun)"}`
+            );
+          }
+          const rendered = renderToolList(writtenIds, labelMap);
+          lines.push(`   Outils du besoin (${writtenIds.length}) :`, rendered || "   (aucun)");
+          if (ignoredLevels.length > 0) {
+            lines.push(
+              `   ⚠️ Niveaux non enregistrés : BoondManager ne stocke pas de niveau sur les outils d'un besoin ` +
+                `(${ignoredLevels.join(", ")}).`
+            );
+          }
         }
         lines.push("", formatDetailResponse(response));
         return { content: [{ type: "text" as const, text: lines.join("\n") }] };

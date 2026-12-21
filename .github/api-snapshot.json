@@ -1,8 +1,6 @@
 {
-  "timestamp": "2026-12-15T05:47:23.810Z",
+  "timestamp": "2026-12-21T18:19:27.508Z",
   "url": "https://doc.boondmanager.com/api-externe/raml-build/",
   "endpointsCount": 0,
-  "endpoints": [],
-  "error": "HTTP 403 - Access blocked by Cloudflare/WAF",
-  "note": "Will retry next run"
+  "endpoints": []
 }
